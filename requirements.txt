@@ -1,0 +1,8 @@
+streamlit
+PyPDF2
+reportlab
+groq
+PyMuPDF
+Pillow
+pytesseract
+python-docx
