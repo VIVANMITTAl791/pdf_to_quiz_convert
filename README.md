@@ -20,3 +20,10 @@ Create a `.streamlit/secrets.toml` file in the root directory and add your Groq 
 
 **Step 4: Run the App**
 `streamlit run app.py`
+
+# PDF to Quiz Converter
+
+An AI-powered web application that converts PDF documents into interactive quizzes, making learning and revision easier.
+
+## 🚀 Live Demo
+https://pdftoquizconvert-qbloplqniugjghjfw2sjgx.streamlit.app/
