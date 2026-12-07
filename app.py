@@ -1,6 +1,3 @@
-# Install dependencies before running (VS Code terminal):
-# python -m pip install streamlit PyPDF2 reportlab groq PyMuPDF pillow pytesseract python-docx
-
 import streamlit as st
 import PyPDF2
 from groq import Groq
@@ -8,26 +5,13 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.pagesizes import letter
 from docx import Document
+import fitz
+import requests
 import io
 import json
 
-# Try importing OCR libraries gracefully
-try:
-    import pytesseract
-    import fitz  # PyMuPDF
-    from PIL import Image
-    
-    # 🔥 Tesseract Path Setup
-    pytesseract.pytesseract.tesseract_cmd = r'C:\Users\vivan\AppData\Local\Temp\MicrosoftEdgeDownloads\7c67f062-31b4-4344-a8d8-8389ed7b9a41\5.5.2 source code.zip\tesseract-5.5.2\tesseract.exe' 
-    
-    OCR_AVAILABLE = True
-except ImportError:
-    OCR_AVAILABLE = False
-
-# Streamlit UI setup
 st.set_page_config(page_title="PDF to Quiz Converter", page_icon="📘", layout="wide")
 
-# --- SESSION STATE SETUP ---
 if 'quiz_data' not in st.session_state:
     st.session_state.quiz_data = None
 if 'current_page' not in st.session_state:
@@ -43,15 +27,14 @@ if 'answers_word_bytes' not in st.session_state:
 if 'extracted_text' not in st.session_state:
     st.session_state.extracted_text = ""
 
-# 🔐 API Key Setup
 try:
     API_KEY = st.secrets["GROQ_API_KEY"]
+    OCR_API_KEY = st.secrets["OCR_API_KEY"]
     client = Groq(api_key=API_KEY)
-except KeyError:
-    st.error("🚨 API Key missing! Please add GROQ_API_KEY in .streamlit/secrets.toml file.")
+except KeyError as e:
+    st.error(f"🚨 Missing secret key: {e}. Please add GROQ_API_KEY and OCR_API_KEY in .streamlit/secrets.toml file.")
     st.stop()
 
-# 🌈 Sleek Dark Gradient Background
 page_bg = """
 <style>
 [data-testid="stAppViewContainer"] {
@@ -74,7 +57,6 @@ div[data-testid="stForm"] {
 """
 st.markdown(page_bg, unsafe_allow_html=True)
 
-# Function: Extract text from PDF
 def extract_text(pdf_file, force_ocr):
     text = ""
     reader = PyPDF2.PdfReader(pdf_file)
@@ -87,27 +69,40 @@ def extract_text(pdf_file, force_ocr):
                 text += extracted
             
     if force_ocr or not text.strip():
-        if OCR_AVAILABLE:
-            st.info("📸 Scanning PDF Images (OCR Mode)... Please wait ⏳")
-            try:
-                pdf_file.seek(0) 
-                pdf_bytes = pdf_file.read()
-                doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-                for page_num in range(num_pages):
-                    page = doc.load_page(page_num)
-                    pix = page.get_pixmap()
-                    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-                    text += pytesseract.image_to_string(img)
-            except Exception as e:
-                st.error(f"🚨 OCR Failed! Is Tesseract-OCR software installed? Error: {e}")
-                st.stop()
-        else:
-            st.error("🚨 OCR libraries missing! Need to install PyMuPDF and pytesseract.")
+        st.info("📸 Scanning PDF Images via Cloud OCR... Please wait ⏳")
+        try:
+            pdf_file.seek(0)
+            pdf_bytes = pdf_file.read()
+            doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+            
+            for page_num in range(num_pages):
+                page = doc.load_page(page_num)
+                pix = page.get_pixmap(dpi=150)
+                img_bytes = pix.tobytes("png")
+                
+                response = requests.post(
+                    "https://api.ocr.space/parse/image",
+                    files={"page.png": ("page.png", img_bytes, "image/png")},
+                    data={"apikey": OCR_API_KEY, "language": "eng"},
+                    timeout=30
+                )
+                result = response.json()
+                
+                if result.get("IsErroredOnProcessing"):
+                    error_msg = result.get("ErrorMessage", ["Unknown OCR API error"])
+                    st.error(f"🚨 Cloud OCR API Error on page {page_num + 1}: {error_msg}")
+                    st.stop()
+                
+                parsed_results = result.get("ParsedResults")
+                if parsed_results:
+                    text += parsed_results[0].get("ParsedText", "") + "\n"
+                    
+        except Exception as e:
+            st.error(f"🚨 Cloud OCR Failed! Error: {e}")
             st.stop()
             
     return text
 
-# Function: Generate quiz using Groq API (NOW WITH EXPLANATIONS)
 def generate_quiz(text, num_questions, difficulty):
     prompt = f"""
     You are an expert educator. Your ONLY task is to generate {num_questions} multiple-choice questions STRICTLY based on the provided text below.
@@ -141,7 +136,6 @@ def generate_quiz(text, num_questions, difficulty):
     clean_json = raw_response.replace("```json", "").replace("```", "").strip()
     return json.loads(clean_json)
 
-# Function: Generate PDF inside Memory (Now includes explanations for answer key)
 def create_pdf_bytes(quiz_data, is_answer_key=False):
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=letter)
@@ -165,7 +159,6 @@ def create_pdf_bytes(quiz_data, is_answer_key=False):
     doc.build(story)
     return buffer.getvalue()
 
-# Function: Generate Word (.docx) inside Memory
 def create_word_bytes(quiz_data, is_answer_key=False):
     doc = Document()
     title_text = "Quiz Answers & Explanations" if is_answer_key else "Generated Quiz"
@@ -184,7 +177,7 @@ def create_word_bytes(quiz_data, is_answer_key=False):
         else:
             for opt in q['options']:
                 doc.add_paragraph(opt)
-        doc.add_paragraph() # Add empty line between questions
+        doc.add_paragraph()
         
     buffer = io.BytesIO()
     doc.save(buffer)
@@ -193,9 +186,6 @@ def create_word_bytes(quiz_data, is_answer_key=False):
 
 st.title("📘 Premium EdTech PDF → Quiz Converter")
 
-# ==========================================
-# PAGE 1: HOME
-# ==========================================
 if st.session_state.current_page == 'home':
     with st.sidebar:
         st.header("✨ Premium Features")
@@ -220,17 +210,15 @@ if st.session_state.current_page == 'home':
                     text = extract_text(pdf_file, force_ocr)
                     
                     if not text.strip():
-                        st.error("Could not extract any text. The document might be blank or Tesseract failed.")
+                        st.error("Could not extract any text. The document might be blank or Cloud OCR returned empty text.")
                         st.stop()
 
                     st.session_state.extracted_text = text 
                     st.session_state.quiz_data = generate_quiz(text, num_questions, difficulty)
                     
-                    # Store PDFs in memory
                     st.session_state.quiz_pdf_bytes = create_pdf_bytes(st.session_state.quiz_data, is_answer_key=False)
                     st.session_state.answers_pdf_bytes = create_pdf_bytes(st.session_state.quiz_data, is_answer_key=True)
                     
-                    # Store Word Docs in memory
                     st.session_state.quiz_word_bytes = create_word_bytes(st.session_state.quiz_data, is_answer_key=False)
                     st.session_state.answers_word_bytes = create_word_bytes(st.session_state.quiz_data, is_answer_key=True)
 
@@ -244,9 +232,6 @@ if st.session_state.current_page == 'home':
         else:
             st.error("Please upload a PDF file first.")
 
-# ==========================================
-# PAGE 2: QUIZ PLAY MODE
-# ==========================================
 elif st.session_state.current_page == 'quiz':
     
     st.success("✅ Quiz is Ready! Play below or Download.")
@@ -279,23 +264,19 @@ elif st.session_state.current_page == 'quiz':
                 st.error(f"**Q{i+1}: Incorrect.** You chose: {user_ans}")
                 st.info(f"💡 Correct Answer: {correct_ans}")
             
-            # 🔥 FEATURE ADDED: Display Explanation
             st.write(f"📖 **Explanation:** {q.get('explanation', 'No explanation provided.')}")
             st.markdown("---")
                 
         st.markdown(f"## 🏆 Final Score: {score} / {len(st.session_state.quiz_data)}")
 
-    # Downloads Section
     st.markdown("### 📥 Download Options")
     
-    # Row 1: PDF Downloads
     pdf_col1, pdf_col2 = st.columns(2)
     with pdf_col1:
         st.download_button("📥 Download Quiz (PDF)", data=st.session_state.quiz_pdf_bytes, file_name="Quiz.pdf", use_container_width=True)
     with pdf_col2:
         st.download_button("📥 Download Answer Key (PDF)", data=st.session_state.answers_pdf_bytes, file_name="Answers.pdf", use_container_width=True)
         
-    # Row 2: Word (.docx) Downloads
     word_col1, word_col2 = st.columns(2)
     with word_col1:
         st.download_button("📝 Download Quiz (Word)", data=st.session_state.quiz_word_bytes, file_name="Quiz.docx", use_container_width=True)
