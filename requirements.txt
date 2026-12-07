@@ -6,4 +6,4 @@ PyMuPDF
 Pillow
 pytesseract
 python-docx
-pip install requests pymupdf
+requests
