@@ -128,7 +128,7 @@ def generate_quiz(text, num_questions, difficulty):
     
     chat_completion = client.chat.completions.create(
         messages=[{"role": "user", "content": prompt}],
-        model="llama-3.3-70b-versatile", 
+        model="meta-llama", 
         temperature=0.1 
     )
     
