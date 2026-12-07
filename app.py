@@ -104,6 +104,21 @@ def extract_text(pdf_file, force_ocr):
     return text
 
 def generate_quiz(text, num_questions, difficulty):
+    available_models = [
+        m.id for m in client.models.list().data 
+        if "whisper" not in m.id and "guard" not in m.id and "tts" not in m.id
+    ]
+    
+    preferred = [
+        "llama-3.3-70b-versatile",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "llama-3.1-8b-instant",
+        "qwen/qwen3-32b",
+        "gemma2-9b-it"
+    ]
+    
+    selected_model = next((m for m in preferred if m in available_models), available_models[0])
+
     prompt = f"""
     You are an expert educator. Your ONLY task is to generate {num_questions} multiple-choice questions STRICTLY based on the provided text below.
     DO NOT use your outside knowledge. 
@@ -128,7 +143,7 @@ def generate_quiz(text, num_questions, difficulty):
     
     chat_completion = client.chat.completions.create(
         messages=[{"role": "user", "content": prompt}],
-        model="meta-llama/llama-4-scout-17b-16e-instruct", 
+        model=selected_model, 
         temperature=0.1 
     )
     
