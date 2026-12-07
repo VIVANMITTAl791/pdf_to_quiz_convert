@@ -6,3 +6,4 @@ PyMuPDF
 Pillow
 pytesseract
 python-docx
+pip install rapidocr-onnxruntime pymupdf
